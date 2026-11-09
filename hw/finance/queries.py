@@ -534,6 +534,14 @@ def client_statement_by_reservation(
     """Statement open-item: baris jurnal client di-rollup jadi satu baris per
     reservasi (Debit / Credit / Balance), bukan satu baris per transaksi.
 
+    Tiap baris reservasi memuat SELURUH tagihan dan pembayarannya sampai
+    `date_to`, bukan hanya mutasi di dalam periode. Kalau tidak, reservasi yang
+    ditagih sebelum `date_from` lalu dibayar di dalam periode tercetak Debit 0
+    dan saldo minus, dan yang dibayar duluan tercetak masih berutang padahal
+    sudah lunas (kasus Aljam, 9 Nov 2026). Reservasi tampil bila ada mutasi di
+    periode atau saldonya belum nol; yang sudah lunas sebelum periode tidak
+    ikut.
+
     Statement membaca dua akun, Piutang dan Titipan, dan keduanya dipisah
     supaya tiap angka di PDF berarti satu hal:
       - Baris Piutang ber-reservasi -> baris reservasi (`billed` / `paid`).
@@ -545,6 +553,10 @@ def client_statement_by_reservation(
       - `deposit_on_account` -- saldo Titipan (credit - debit). Refund, transfer
         antar client, dan pemakaian titipan hanya menggerakkan angka ini; tanpa
         pemisahan itu refund titipan terbaca sebagai tagihan tanpa reservasi.
+    Ketiga bucket itu hanya mutasi di dalam periode; yang sebelum `date_from`
+    terlipat ke `opening_balance`. Jadi `opening_balance` di sini hanya sisa
+    di luar baris reservasi, bukan saldo awal balance-forward.
+
     Debit Piutang pada jurnal transfer adalah kelebihan bayar yang dipindah ke
     titipan, bukan tagihan baru: ia mengurangi `paid` reservasinya (atau
     `unapplied_payments` bila tanpa reservasi), dan pasangannya muncul di
@@ -555,8 +567,7 @@ def client_statement_by_reservation(
     semua bucket. Net-nya nol, jadi saldo tidak berubah; yang bersih cuma
     `billed`/`paid` -- tanpa itu Total debit di PDF ikut menghitung
     charge/payment yang sudah dibatalkan.
-    `unallocated` = adjustments - unapplied_payments - deposit_on_account, semua
-    yang di luar baris reservasi.
+    `unallocated` = adjustments - unapplied_payments - deposit_on_account.
 
     Invarian: opening_balance + Σ(reservasi.balance) + unallocated ==
     closing_balance -- sama persis dengan versi balance-forward. Di-assert.
@@ -566,16 +577,24 @@ def client_statement_by_reservation(
     st = client_statement_with_opening(
         client_id, date_from=date_from, date_to=date_to, as_of=as_of,
     )
+    # Seluruh riwayat sampai date_to: baris reservasi butuh tagihan dan
+    # pembayaran yang jatuh sebelum periode juga.
+    history = client_statement(client_id, date_to=date_to, as_of=as_of)
 
     groups = {}
+    opening_balance = 0
     adjustments = 0
     unapplied_payments = 0
     deposit_on_account = 0
-    for r in st["rows"]:
+    for r in history["rows"]:
         if r["is_voided"]:
             continue
+        in_period = not date_from or r["date"] >= date_from
         if r["account"] == coa.CUST_CREDIT:
-            deposit_on_account += r["credit"] - r["debit"]
+            if in_period:
+                deposit_on_account += r["credit"] - r["debit"]
+            else:
+                opening_balance += r["debit"] - r["credit"]
             continue
         # Debit Piutang di jurnal transfer = kelebihan bayar keluar ke titipan.
         moved_out = r["debit"] if r["entry_type"] == JournalEntry.TYPE_TRANSFER else 0
@@ -583,8 +602,11 @@ def client_statement_by_reservation(
         credit = r["credit"] - moved_out
         rid = r["reservation_id"]
         if rid is None:
-            adjustments += debit
-            unapplied_payments += credit
+            if in_period:
+                adjustments += debit
+                unapplied_payments += credit
+            else:
+                opening_balance += debit - credit
             continue
         g = groups.get(rid)
         if g is None:
@@ -595,9 +617,11 @@ def client_statement_by_reservation(
                 "check_in": r["check_in"],
                 "billed": 0,
                 "paid": 0,
+                "moved": False,
             }
         g["billed"] += debit
         g["paid"] += credit
+        g["moved"] = g["moved"] or in_period
 
     unallocated = adjustments - unapplied_payments - deposit_on_account
 
@@ -605,22 +629,26 @@ def client_statement_by_reservation(
     for g in groups.values():
         g["balance"] = g["billed"] - g["paid"]
         g["settled"] = g["balance"] <= 0
-        reservations.append(g)
+        # Lunas sebelum periode dan tidak bergerak di periode: tidak dicetak.
+        # Saldonya nol, jadi rekonsiliasi tidak terpengaruh.
+        if g.pop("moved") or g["balance"]:
+            reservations.append(g)
 
     # Urut check_in naik, lunas atau tidak; tanpa check_in di paling bawah.
     reservations.sort(
         key=lambda g: (g["check_in"] or date.max, g["reservation_number"] or "")
     )
 
+    assert history["closing_balance"] == st["closing_balance"]
     assert (
-        st["opening_balance"]
+        opening_balance
         + sum(g["balance"] for g in reservations)
         + unallocated
         == st["closing_balance"]
     ), "by-reservation rollup tidak rekonsiliasi dengan balance-forward"
 
     return {
-        "opening_balance": st["opening_balance"],
+        "opening_balance": opening_balance,
         "closing_balance": st["closing_balance"],
         "total_debit": st["total_debit"],
         "total_credit": st["total_credit"],

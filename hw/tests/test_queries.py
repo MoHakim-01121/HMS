@@ -194,9 +194,31 @@ class QueriesTests(TestCase):
         st = q.client_statement_by_reservation(
             self.client_obj.id, date_from=date(2046, 1, 6),
         )
-        # Charge 01/05 → opening; payment 02/01 → in-period.
-        self.assertEqual(st["opening_balance"], 100000)
+        # Charge 01/05 sebelum periode, payment 02/01 di periode: baris
+        # reservasi tetap memuat tagihannya, bukan Debit 0 / saldo minus.
+        g = st["reservations"][0]
+        self.assertEqual((g["billed"], g["paid"], g["balance"]), (100000, 20000, 80000))
+        self.assertEqual(st["opening_balance"], 0)
         self.assertEqual(st["closing_balance"], 80000)
+        self._assert_byres_reconciles(st)
+
+    def test_byres_settled_before_period_is_left_out(self):
+        """Reservasi yang lunas sebelum periode tidak dicetak; yang dibayar
+        sebelum periode tapi masih bergerak di periode tercetak lunas."""
+        self._pay(100000)  # 02/01, lunas
+        st = q.client_statement_by_reservation(
+            self.client_obj.id, date_from=date(2046, 3, 1),
+        )
+        self.assertEqual(st["reservations"], [])
+        self.assertEqual(st["closing_balance"], 0)
+        self._assert_byres_reconciles(st)
+
+        st = q.client_statement_by_reservation(
+            self.client_obj.id, date_from=date(2046, 1, 6),
+        )
+        g = st["reservations"][0]
+        self.assertEqual((g["billed"], g["paid"], g["balance"]), (100000, 100000, 0))
+        self.assertTrue(g["settled"])
 
     def test_byres_summary_figures_walk_down_to_closing_balance(self):
         """Angka-angka yang dicetak PDF (baris tabel + Account Summary) harus
