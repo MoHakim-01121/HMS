@@ -4,7 +4,7 @@ from unittest.mock import patch
 from django.core.cache import cache
 from django.test import TestCase
 
-from hw.tests.factories import make_cl, make_hotel_line, make_invoice
+from hw.tests.factories import make_cl, make_hotel_line, make_invoice, set_line_total
 from hw.views.pdf import _render_cl_pdf, _render_invoice_pdf
 
 
@@ -16,7 +16,7 @@ class InvoicePdfCachingTest(TestCase):
             invoice_number='INV-PDFCACHE-001', customer_name='Test Customer',
             issued_date=date.today(),
         )
-        make_hotel_line(invoice=self.invoice, reservation_number='R1', total_sar=1000)
+        self.line = make_hotel_line(invoice=self.invoice, reservation_number='R1', total_sar=1000)
 
     @patch('hw.views.pdf.HTML')
     def test_second_render_uses_cache_not_weasyprint(self, mock_html):
@@ -33,10 +33,25 @@ class InvoicePdfCachingTest(TestCase):
         mock_html.return_value.write_pdf.return_value = b'%PDF-fake-bytes'
 
         _render_invoice_pdf(self.invoice)
-        self.invoice.save()  # bumps updated_at
+        self.invoice.due_date = date(2030, 1, 31)
+        self.invoice.save()
         _render_invoice_pdf(self.invoice)
 
         self.assertEqual(mock_html.call_count, 2, "changing the invoice must re-render, not serve stale cache")
+
+    @patch('hw.views.pdf.HTML')
+    def test_reservation_edit_re_renders(self, mock_html):
+        # Editing the reservation (hotel line / CL) does not save the invoice
+        # row; the phone must still get the new PDF.
+        mock_html.return_value.write_pdf.return_value = b'%PDF-fake-bytes'
+        _render_invoice_pdf(self.invoice)
+        _render_invoice_pdf(self.invoice)
+        self.assertEqual(mock_html.call_count, 1)
+
+        set_line_total(self.line, 1500)
+        self.invoice.refresh_from_db()
+        _render_invoice_pdf(self.invoice)
+        self.assertEqual(mock_html.call_count, 2)
 
 
 class ClPdfCachingTest(TestCase):

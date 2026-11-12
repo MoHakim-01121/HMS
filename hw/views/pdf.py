@@ -32,6 +32,27 @@ def _template_version(name):
     return hashlib.sha256(source).hexdigest()[:12]
 
 
+def _plain(value):
+    """`value` with model instances spelled out field by field, so a PDF
+    fingerprint changes when a related row (hotel, bank account) is edited."""
+    from django.db.models import Model, QuerySet
+    if isinstance(value, Model):
+        return (type(value).__name__,) + tuple(
+            (f.attname, _plain(getattr(value, f.attname))) for f in value._meta.concrete_fields
+        )
+    if isinstance(value, QuerySet):
+        value = list(value)
+    if isinstance(value, dict):
+        return tuple(sorted((k, _plain(v)) for k, v in value.items()))
+    if isinstance(value, (list, tuple)):
+        return tuple(_plain(v) for v in value)
+    return value
+
+
+def _fingerprint(context):
+    return hashlib.sha256(repr(_plain(context)).encode()).hexdigest()
+
+
 CL_PDF_TEMPLATE = "hw/cl/cl_pdf_konoz.html"
 INVOICE_PDF_TEMPLATE = "hw/invoice/invoice_pdf_v2.html"
 
@@ -69,8 +90,7 @@ def _render_cl_pdf(cl):
     }
     # The key is what the PDF shows, not cl.updated_at: renaming the hotel or
     # editing a room changes the document without saving the CL row.
-    fingerprint = hashlib.sha256(repr(sorted(context.items())).encode()).hexdigest()
-    cache_key = f"pdf:cl:{_template_version(CL_PDF_TEMPLATE)}:{cl.pk}:{fingerprint}"
+    cache_key = f"pdf:cl:{_template_version(CL_PDF_TEMPLATE)}:{cl.pk}:{_fingerprint(context)}"
     filename = f"{cl.confirmation_number}.pdf"
     cached_pdf = cache.get(cache_key)
     if cached_pdf is not None:
@@ -163,30 +183,6 @@ def _render_invoice_pdf(invoice, *, detailed=False):
 
     filename = f"{invoice.invoice_number}{'-detailed' if detailed else ''}.pdf"
     payment_rows = fq.payment_history_rows(invoice)
-    payment_state = [
-        (
-            p['pk'], p['payment_id'], p['payment_date'], p['method'], p['received_in_display'],
-            p['amount'], p['currency'], p['exchange_rate'], p['amount_sar'], p['unallocated_sar'],
-            tuple((a['rsv'], a['amount_sar']) for a in p['allocations']),
-        )
-        for p in payment_rows
-    ]
-    payment_fingerprint = hashlib.sha256(repr(payment_state).encode()).hexdigest()
-    # Paid and credited are in the key: a payment or credit note changes the
-    # document without saving the invoice row. Allocation state is included
-    # too, since re-applying a payment can change the PDF without changing the
-    # invoice's total paid amount.
-    cache_key = (
-        f"pdf:invoice:{_template_version(INVOICE_PDF_TEMPLATE)}:{invoice.pk}:{invoice.updated_at.isoformat()}"
-        f":{invoice.total_paid_sar}:{invoice.credited_sar}:{invoice.down_payment_percent}"
-        f":{detailed}:{payment_fingerprint}"
-    )
-    cached_pdf = cache.get(cache_key)
-    if cached_pdf is not None:
-        response = HttpResponse(cached_pdf, content_type="application/pdf")
-        response["Content-Disposition"] = f'inline; filename="{filename}"'
-        return response
-
     reservations = _build_reservation_context(invoice)
     lines_by_pk = {line.pk: line for line in invoice.billed_lines()} if detailed else {}
     for r in reservations:
@@ -231,10 +227,23 @@ def _render_invoice_pdf(invoice, *, detailed=False):
         "dp_outstanding": format_currency(invoice.down_payment_outstanding_sar) if invoice.down_payment_outstanding_sar else "",
         "after_dp": format_currency(total_remaining - invoice.down_payment_outstanding_sar),
         "pay_to": list(invoice.pay_to_accounts()) if total_remaining > 0 else [],
-        "logo_rel_path": _logo_file_url(),
         "doc_hash": doc_hash,
     }
+    # The key is what the PDF shows, not invoice.updated_at alone: editing a
+    # reservation's dates, rooms or hotel, a payment or its allocation, a
+    # credit note or a bank account changes the document without saving the
+    # invoice row, and the phone kept getting the old PDF for up to an hour.
+    cache_key = (
+        f"pdf:invoice:{_template_version(INVOICE_PDF_TEMPLATE)}:{invoice.pk}"
+        f":{_fingerprint(context)}"
+    )
+    cached_pdf = cache.get(cache_key)
+    if cached_pdf is not None:
+        response = HttpResponse(cached_pdf, content_type="application/pdf")
+        response["Content-Disposition"] = f'inline; filename="{filename}"'
+        return response
 
+    context["logo_rel_path"] = _logo_file_url()
     html = render_to_string(INVOICE_PDF_TEMPLATE, context)
     pdf = HTML(string=html, base_url=str(settings.BASE_DIR)).write_pdf()
     cache.set(cache_key, pdf, 3600)
