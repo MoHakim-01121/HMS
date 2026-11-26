@@ -183,11 +183,20 @@ def payment_history_rows(invoice):
     (invoice detail, form edit, PDF) memakai fungsi ini supaya
     satu invoice tak pernah menampilkan angka dari dua sumber berbeda.
     """
+    from django.db.models import Q
+
     from ..models.payment import PaymentRecord
 
+    # Satu pembayaran bisa dialokasikan ke beberapa invoice milik client yang
+    # sama (Apply/Reallocate lintas invoice), tapi header-nya tetap satu
+    # invoice. Tiap invoice menampilkan pembayaran yang menyentuhnya, dengan
+    # bagiannya sendiri saja: alokasi ke baris invoice ini, plus sisa yang
+    # belum teralokasi bila invoice ini header-nya.
     prs = list(
         PaymentRecord.objects
-        .filter(invoice=invoice, status__in=PaymentRecord.EFFECTIVE_STATUSES)
+        .filter(Q(invoice=invoice) | Q(allocations__invoice_line__invoice=invoice),
+                status__in=PaymentRecord.EFFECTIVE_STATUSES)
+        .distinct()
         .select_related('receiving_account__branch', 'confirmed_by')
         .prefetch_related('allocations__invoice_line__confirmation_letter')
         .order_by('payment_date', 'pk')
@@ -195,8 +204,23 @@ def payment_history_rows(invoice):
 
     rows = []
     for pr in prs:
+        all_allocs = list(pr.allocations.all())
+        allocs = sorted(
+            (a for a in all_allocs if a.invoice_line.invoice_id == invoice.pk),
+            key=lambda a: a.pk,
+        )
+        is_header = pr.invoice_id == invoice.pk
+        unallocated = pr.amount_sar - sum(a.amount_sar for a in all_allocs) if is_header else 0
+        share_sar = sum(a.amount_sar for a in allocs) + max(unallocated, 0)
+        if share_sar <= 0 and not (is_header and not all_allocs):
+            # Seluruhnya dialokasikan ke invoice lain.
+            continue
+        if share_sar == pr.amount_sar or not pr.amount_sar:
+            share_sar, share_amount = pr.amount_sar, pr.amount
+        else:
+            share_amount = round(pr.amount * share_sar / pr.amount_sar)
         refs = []
-        for a in pr.allocations.all():
+        for a in allocs:
             if a.reservation_id and a.reservation and a.reservation.reservation_number not in refs:
                 refs.append(a.reservation.reservation_number)
         received_in_display = ''
@@ -212,11 +236,11 @@ def payment_history_rows(invoice):
             'pk': pr.pk,
             'payment_id': pr.payment_number,
             'status': pr.status,
-            'unallocated_sar': pr.amount_sar - sum(a.amount_sar for a in pr.allocations.all()),
+            'unallocated_sar': unallocated,
             'allocations': [{
                 'rsv': a.reservation.reservation_number if a.reservation_id and a.reservation else a.invoice_line.description,
                 'amount_sar': a.amount_sar,
-            } for a in sorted(pr.allocations.all(), key=lambda a: a.pk)],
+            } for a in allocs],
             'ref': ', '.join(refs) or pr.reference or pr.payment_number,
             'payment_number': pr.payment_number,
             'payment_date': pr.payment_date,
@@ -224,10 +248,10 @@ def payment_history_rows(invoice):
             'received_in': getattr(pr, 'receiving_branch_code', None),
             'received_in_display': received_in_display,
             'receiving_office': received_in_display,
-            'amount': pr.amount,
+            'amount': share_amount,
             'currency': pr.currency,
             'exchange_rate': float(pr.exchange_rate) or 1,
-            'amount_sar': pr.amount_sar,
+            'amount_sar': share_sar,
             'note': pr.note or '',
             'proof': pr.proof,
         })

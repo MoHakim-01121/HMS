@@ -82,6 +82,40 @@ class InvoicePdfRenderTest(TestCase):
         rows = payment_history_rows(self.invoice)
         self.assertEqual(rows[0]['allocations'], [{'rsv': 'R1', 'amount_sar': 10_000}])
 
+    def test_payment_split_over_two_invoices_shows_on_each_with_its_own_part(self):
+        # One transfer paying INV-PDF-1 (R1) and a second invoice (R2): the
+        # payment's header is the first invoice, the second is reached only
+        # through its allocation.
+        other = make_invoice(
+            invoice_type='hotel', client=self.client_obj, invoice_number='INV-PDF-3', customer_name='PT Invoice',
+        )
+        line2 = make_hotel_line(
+            invoice=other, reservation_number='R2', hotel='Dar Al Eiman',
+            check_in=date(2026, 12, 1), check_out=date(2026, 12, 6), total_sar=4_000,
+        )
+        alloc = self.payment.allocations.get()
+        alloc.amount_sar = 6_000
+        alloc.save(update_fields=['amount_sar'])
+        PaymentAllocation.objects.create(payment=self.payment, invoice_line=line2, amount_sar=4_000)
+
+        first = payment_history_rows(self.invoice)
+        self.assertEqual(len(first), 1)
+        self.assertEqual(first[0]['allocations'], [{'rsv': 'R1', 'amount_sar': 6_000}])
+        self.assertEqual((first[0]['amount_sar'], first[0]['amount'], first[0]['ref']), (6_000, 6_000, 'R1'))
+
+        second = payment_history_rows(other)
+        self.assertEqual(len(second), 1)
+        self.assertEqual(second[0]['allocations'], [{'rsv': 'R2', 'amount_sar': 4_000}])
+        self.assertEqual((second[0]['amount_sar'], second[0]['amount'], second[0]['ref']), (4_000, 4_000, 'R2'))
+        self.assertEqual(second[0]['unallocated_sar'], 0)
+
+    def test_unallocated_rest_stays_with_the_header_invoice(self):
+        alloc = self.payment.allocations.get()
+        alloc.amount_sar = 7_000
+        alloc.save(update_fields=['amount_sar'])
+        row = payment_history_rows(self.invoice)[0]
+        self.assertEqual((row['amount_sar'], row['unallocated_sar']), (10_000, 3_000))
+
     def test_unpaid_and_partly_paid_render(self):
         self._assert_pdf()
         posting.post_payment(self.payment, created_by=self.user)
