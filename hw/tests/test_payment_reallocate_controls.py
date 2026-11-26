@@ -218,3 +218,37 @@ class UnbilledBookingTest(ReallocateControlsBase):
         props = self.client.get(f'/finance/payments/{payment.pk}/', HTTP_X_INERTIA='true').json()['props']
         self.assertEqual([r['number'] for r in props['unbilled_reservations']], ['AM-NEW'])
         self.assertNotIn('AM-NEW', [r['number'] for r in props['reservations']])
+
+
+class PaymentAcrossInvoicesTest(ReallocateControlsBase):
+    """Satu pembayaran yang dibagi ke dua invoice: detail menyebut kedua
+    invoice, dan filter daftar per invoice menemukannya dari keduanya."""
+
+    def _split(self):
+        payment = create_payment_record(
+            invoice=self.inv_a, client=self.client_obj, payment_date=date(2026, 8, 10),
+            amount=20000, method='Transfer', created_by=self.maker,
+        )
+        posting.allocate_payment(payment, [(self.r1, 15000)], created_by=self.maker)
+        confirm_payment(payment, confirmed_by=self.checker)
+        payment.refresh_from_db()
+        posting.reallocate_payment(payment, [(self.r1, 15000), (self.r2, 5000)], created_by=self.maker)
+        return payment
+
+    def test_detail_lists_every_invoice_the_payment_paid(self):
+        from hw.views.payment_views import _payment_props
+        props = _payment_props(self._split())
+        self.assertEqual(
+            props['invoices'],
+            [{'id': self.inv_a.pk, 'number': 'INV-AMEND-A'}, {'id': self.inv_b.pk, 'number': 'INV-AMEND-B'}],
+        )
+
+    def test_list_filtered_by_the_second_invoice_finds_the_payment(self):
+        from hw.views.payment_views import _apply_payment_filters
+        payment = self._split()
+        f = {'q': '', 'status_list': [], 'date_from': None, 'date_to': None,
+             'client_id': '', 'invoice_id': str(self.inv_b.pk), 'sort': '-created_at'}
+        self.assertEqual(list(_apply_payment_filters(PaymentRecord.objects.all(), f)), [payment])
+        f['invoice_id'] = ''
+        f['q'] = 'INV-AMEND-B'
+        self.assertEqual(list(_apply_payment_filters(PaymentRecord.objects.all(), f)), [payment])

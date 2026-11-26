@@ -120,6 +120,7 @@ export default function Detail({ payment = {}, reservations = [], unbilled_reser
   });
 
   const allocations = payment.allocations || [];
+  const invoices = payment.invoices || [];
   const activeReceipts = receipts.filter((r) => r.status === "active");
 
   const menu = [
@@ -147,7 +148,9 @@ export default function Detail({ payment = {}, reservations = [], unbilled_reser
     !pending && !dead && { k: t("Unallocated"), v: `${fmt(payment.unallocated_sar)} SAR`, tone: unallocated ? "danger" : undefined },
     { k: t("Received"), v: fmtDate(payment.payment_date) || t("Not set") },
     payment.client_name && { k: t("Client"), v: payment.client_id && perms.can("clients", "view") ? <a href={`/clients/${payment.client_id}/`}>{payment.client_name}</a> : payment.client_name },
-    { k: t("Invoice"), v: payment.invoice_number ? (payment.invoice_id && perms.can("invoice", "view") ? <a href={`/invoice/${payment.invoice_id}/`}>{payment.invoice_number}</a> : payment.invoice_number) : <span className="dim">{t("Not linked")}</span> },
+    { k: invoices.length > 1 ? t("Invoices") : t("Invoice"), v: invoices.length ? invoices.map((inv, i) => (
+      <span key={inv.id}>{i ? ", " : null}{perms.can("invoice", "view") ? <a href={`/invoice/${inv.id}/`}>{inv.number}</a> : inv.number}</span>
+    )) : <span className="dim">{t("Not linked")}</span> },
     payment.method && { k: t("Method"), v: payment.method },
     payment.received_in_display && { k: t("Branch"), v: payment.received_in_display },
     foreign && { k: t("Original"), v: `${fmtDec(payment.amount)} ${payment.currency}` },

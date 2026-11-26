@@ -65,11 +65,20 @@ def _payment_props(p):
     else:
         unallocated = allocated = 0
     group_key, group_label, group_tone = _GROUP_META[_group_of(p)]
+    allocs = list(p.allocations.select_related('invoice_line__confirmation_letter__hotel', 'invoice_line__invoice'))
+    # Every invoice this payment paid: its header first, then the other
+    # invoices its allocations reach (Apply/Reallocate across invoices).
+    invoices = [p.invoice] if p.invoice_id else []
+    for a in sorted(allocs, key=lambda a: a.pk):
+        inv = a.invoice_line.invoice
+        if all(inv.pk != i.pk for i in invoices):
+            invoices.append(inv)
     return {
         'id': p.pk,
         'payment_number': p.payment_number,
         'invoice_id': p.invoice_id,
         'invoice_number': p.invoice.invoice_number if p.invoice else None,
+        'invoices': [{'id': i.pk, 'number': i.invoice_number} for i in invoices],
         'client_id': p.client_id,
         'client_name': p.client.name if p.client else None,
         # hotel/check_in/check_out ikut dikirim supaya tabel alokasi di detail
@@ -83,7 +92,7 @@ def _payment_props(p):
             'check_out': a.reservation.check_out.isoformat() if a.reservation and a.reservation.check_out else None,
             'invoice_number': a.invoice_line.invoice.invoice_number,
             'amount_sar': a.amount_sar,
-        } for a in p.allocations.select_related('invoice_line__confirmation_letter__hotel', 'invoice_line__invoice')],
+        } for a in allocs],
         'unallocated_sar': unallocated,
         'allocated_sar': allocated,
         'deposited_sar': p.deposited_sar,
@@ -313,10 +322,12 @@ def _apply_payment_filters(qs, f):
                 Q(payment_number__icontains=token)
                 | Q(client__name__icontains=token)
                 | Q(invoice__invoice_number__icontains=token)
+                | Q(allocations__invoice_line__invoice__invoice_number__icontains=token)
                 | Q(reference__icontains=token)
                 | Q(method__icontains=token)
             )
-        qs = qs.filter(combined)
+        # The allocation join can match one payment more than once.
+        qs = qs.filter(pk__in=PaymentRecord.objects.filter(combined).values('pk'))
     if f['status_list']:
         wanted = Q()
         for key in f['status_list']:
@@ -329,7 +340,10 @@ def _apply_payment_filters(qs, f):
     if f['client_id'].isdigit():
         qs = qs.filter(client_id=f['client_id'])
     if f['invoice_id'].isdigit():
-        qs = qs.filter(invoice_id=f['invoice_id'])
+        # The header invoice, or any invoice the payment was allocated to.
+        qs = qs.filter(pk__in=PaymentRecord.objects.filter(
+            Q(invoice_id=f['invoice_id']) | Q(allocations__invoice_line__invoice_id=f['invoice_id'])
+        ).values('pk'))
     return qs.order_by(*_PAYMENT_SORT_MAP.get(f['sort'], _PAYMENT_SORT_MAP['-created_at']))
 
 
