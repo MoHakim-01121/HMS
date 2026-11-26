@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { router } from "@inertiajs/react";
 import { ListPage, Kpis, Kpi, Delta, Toolbar, MonthNav, SearchTool, FilterMenu, FilterSection, Check, ExportMenu, Primary, TableCard, PRow, RowMenu, Pill, Amt, Pager, Empty, LIcon, MONTHS, fmtN, dShort, useListNav, rowNav, Tr, Th, Td, FlipKpi, KpiRow, KpiValue, KpiFoot } from "../../components/shadcn/list-a.jsx";
 import FormField from "../../components/shadcn/form-field.jsx";
@@ -35,7 +35,22 @@ export default function List({ payments = [], invoice_choices = [], client_choic
   const [flip, setFlip] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState(null);
   const [rejectDialog, setRejectDialog] = useState(null);
-  const [recordDialog, setRecordDialog] = useState(false);
+  // "Record payment" on an invoice lands here as ?record=<invoice id>: the
+  // form opens on that invoice. The parameter is dropped at once, so a reload
+  // or Back does not open the form again.
+  const [recordFor] = useState(() => {
+    const id = new URLSearchParams(window.location.search).get("record");
+    return id && invoice_choices.some((i) => String(i.id) === id) ? id : "";
+  });
+  const [recordDialog, setRecordDialog] = useState(canCreate && !!recordFor);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("record")) return;
+    url.searchParams.delete("record");
+    // Through Inertia, or it writes its own URL back. `only` keeps the
+    // invoice list the form was opened with.
+    router.visit(url.pathname + url.search, { replace: true, preserveState: true, preserveScroll: true, only: ["filters"] });
+  }, []);
   const confirmPayment = (payment) => {
     router.post(`/finance/payments/${payment.id}/confirm/`);
     setConfirmDialog(null);
@@ -148,7 +163,7 @@ export default function List({ payments = [], invoice_choices = [], client_choic
       <Pager p={pagination} perPage={f.per} onPage={(page) => go({ page })} onPerPage={(per) => go({ per })} />
 
       {recordDialog && (
-        <RecordPayment onClose={() => setRecordDialog(false)} client_choices={client_choices}
+        <RecordPayment onClose={() => setRecordDialog(false)} invoice={recordFor} client_choices={client_choices}
           invoice_choices={invoice_choices} account_choices={account_choices} />
       )}
 

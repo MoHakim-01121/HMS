@@ -126,6 +126,10 @@ def _payment_props(p):
     }
 
 
+# How many open invoices the Record payment form offers.
+RECORD_CHOICES_LIMIT = 50
+
+
 def _open_invoices(queryset, limit=None):
     """Invoices in `queryset` the client still owes on, newest first.
 
@@ -443,7 +447,14 @@ def payment_list(request):
         }
 
     def invoice_choices():
-        return _invoice_choices(_open_invoices(scope(Invoice.objects.all(), request.user), limit=50))
+        # The newest open invoices, plus the one "Record payment" on an
+        # invoice page asked for (?record=<id>), however old it is.
+        open_invoices = _open_invoices(scope(Invoice.objects.all(), request.user))
+        shown = open_invoices[:RECORD_CHOICES_LIMIT]
+        asked = request.GET.get('record', '')
+        if asked.isdigit():
+            shown = [i for i in open_invoices[RECORD_CHOICES_LIMIT:] if i.pk == int(asked)] + shown
+        return _invoice_choices(shown)
 
     def client_choices():
         return [{'id': c.pk, 'name': c.name, 'city': c.city}

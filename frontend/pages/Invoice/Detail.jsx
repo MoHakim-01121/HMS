@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { cn } from "@/lib/utils";
-import { router } from "@inertiajs/react";
+import { Link, router } from "@inertiajs/react";
 import { DPage, DTop, DHead, DBanner, DBtn, DCard, DTabs, DLog, DPill, DLines, DLine, DLinesTotal, DPhoneBar, dayMonth, DA, DC, dBtnClass } from "../../components/shadcn/detail-a.jsx";
 import { useFormModal } from "../../components/shadcn/form-modal.jsx";
 import { useConfirm } from "../../components/shadcn/confirm-dialog.jsx";
@@ -83,7 +83,6 @@ export default function Detail({
     });
 
   const menu = [
-    !paid && !isVoid && { label: t("Record payment"), icon: "pay", href: `/finance/payments/?invoice=${invoice.pk}` },
     canEdit && { label: paid ? t("Paid message") : t("Draft message"), icon: "message", onClick: () => openDraft(paid ? "invoice_lunas" : "invoice", invoice.pk, wa_send) },
     { label: t("Download PDF"), icon: "pdf", href: `/invoice/${invoice.pk}/pdf/`, external: true },
     { label: t("Download detailed PDF"), icon: "pdf", href: `/invoice/${invoice.pk}/pdf/?detailed=1`, external: true },
@@ -191,7 +190,8 @@ export default function Detail({
         </DBanner>
       ) : null}
 
-      <DHead title={invoice.invoice_number} badge={{ label: t(badge.label), tone: badge.tone }} menu={menu} facts={facts} />
+      <DHead title={invoice.invoice_number} badge={{ label: t(badge.label), tone: badge.tone }} menu={menu} facts={facts}
+        action={!paid && !isVoid && <Link href={`/finance/payments/?record=${invoice.pk}`} className={cn(dBtnClass({ primary: true }), "phone:hidden")}>{t("Record payment")}</Link>} />
 
       <DCard title={t("Reservations")} meta={t("Amounts in SAR")}>
         <DLines>
@@ -359,7 +359,7 @@ export default function Detail({
       <DPhoneBar
         primary={isVoid ? null
           : paid ? { label: t("Paid"), disabled: true }
-          : { label: <>{t("Record payment")} <span className="font-medium opacity-75">· {fmt(Math.max(0, invoice.remaining_sar))} SAR</span></>, href: `/finance/payments/?invoice=${invoice.pk}` }}
+          : { label: <>{t("Record payment")} <span className="font-medium opacity-75">· {fmt(Math.max(0, invoice.remaining_sar))} SAR</span></>, href: `/finance/payments/?record=${invoice.pk}` }}
         pdf={{ title: invoice.invoice_number, sub: `${invoice.customer_name} · ${fmt(invoice.total_sar)} SAR`, href: `/invoice/${invoice.pk}/pdf/` }} />
     </DPage>
   );

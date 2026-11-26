@@ -24,11 +24,13 @@ const toSar = (amount, ccy, rate) => {
   return ccy === "IDR" ? amount / rate : amount * rate;
 };
 
-export default function RecordPayment({ onClose, client_choices = [], invoice_choices = [], account_choices = [] }) {
+export default function RecordPayment({ onClose, invoice = "", client_choices = [], invoice_choices = [], account_choices = [] }) {
   const { t } = useI18n();
   const phone = usePhone();
-  const [clientId, setClientId] = useState("");
-  const [invoiceId, setInvoiceId] = useState("");
+  // Opened from an invoice: that invoice and its client are already chosen.
+  const from = invoice_choices.find((i) => String(i.id) === String(invoice));
+  const [clientId, setClientId] = useState(from ? String(from.client_id) : "");
+  const [invoiceId, setInvoiceId] = useState(from ? String(from.id) : "");
   const branches = [...new Map(account_choices.map((a) => [a.branch, a.branch_name || a.branch.toUpperCase()])).entries()];
   const [branch, setBranch] = useState(branches.length === 1 ? branches[0][0] : "");
   const [account, setAccount] = useState("");

@@ -316,7 +316,8 @@ export function DFacts({ facts, cols }) {
 
 // A quieter part of a fact's value ("· 3 nights").
 
-export function DHead({ title, badge, menu, chips, facts, cols, note, children }) {
+// `action` is the record's one next step (a primary DBtn), shown beside the ⋯ menu.
+export function DHead({ title, badge, menu, action, chips, facts, cols, note, children }) {
   const { t } = useI18n();
   return (
     <section className={cn(DA.card, "p-6 phone:p-4")}>
@@ -325,7 +326,7 @@ export function DHead({ title, badge, menu, chips, facts, cols, note, children }
           <h1 className="m-0 text-[24px] leading-[1.15] font-semibold tracking-[-0.02em] tabular-nums">{title}</h1>
           {badge ? <DPill tone={badge.tone}>{badge.label}</DPill> : null}
         </div>
-        {menu ? <DMenu items={menu} /> : null}
+        {action || menu ? <div className="flex flex-none items-center gap-2">{action}{menu ? <DMenu items={menu} /> : null}</div> : null}
       </div>
       {chips && chips.filter(Boolean).length ? <div className="mt-4 flex flex-wrap gap-2">{chips}</div> : null}
       <DFacts facts={facts} cols={cols} />
