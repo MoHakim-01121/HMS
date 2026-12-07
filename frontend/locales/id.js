@@ -2967,6 +2967,8 @@ export const id = {
   "Search remittance, reference": "Cari kiriman, referensi",
   "FX report": "Laporan kurs",
   "Rate and FX gain per remittance, PDF": "Kurs dan laba kurs per kiriman, PDF",
+  "Ledger Surabaya – HQ": "Buku Besar Surabaya – Pusat",
+  "What is still owed to HQ per reservation, PDF": "Kewajiban yang masih harus dikirim ke Pusat per reservasi, PDF",
   "New remittance": "Kiriman baru",
   "No remittances": "Belum ada kiriman",
   "Nothing was sent in this period with these filters.": "Tidak ada kiriman pada periode dan filter ini.",

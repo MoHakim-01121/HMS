@@ -89,6 +89,7 @@ export default function List({ tab = "transfers", remittances = [], filters: f, 
         </FilterMenu>
         <ExportMenu items={[
           { label: "CSV", href: "/remittance/export/csv/" },
+          sees_figures && { label: t("Ledger Surabaya – HQ"), hint: t("What is still owed to HQ per reservation, PDF"), href: "/remittance/export/ledger/", external: true },
           f.month && { label: t("FX report"), hint: t("Rate and FX gain per remittance, PDF"), href: `/remittance/export/pdf/?month=${f.month}`, external: true },
         ].filter(Boolean)} />
         {perms.can("remittance", "create") && sees_figures && <Primary label={t("New remittance")} onClick={() => openForm("/remittance/new/")} onPrefetch={() => openForm.prefetch("/remittance/new/")} />}
