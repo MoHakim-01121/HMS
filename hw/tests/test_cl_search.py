@@ -1,7 +1,11 @@
+import csv
+import io
+from datetime import date
+
 from django.contrib.auth.models import User
 from django.test import TestCase
 
-from hw.tests.factories import make_cl
+from hw.tests.factories import make_cl, make_room
 from hw.views.cl_views import _parse_search_tokens
 
 
@@ -101,3 +105,37 @@ class ClListMultiSearchTests(TestCase):
         resp = self.client.get("/cl/export/pdf/", {"q": "HMS/241,HMS/142"})
         self.assertEqual(resp.status_code, 200)
         self.assertIn("application/pdf", resp.get("Content-Type", ""))
+
+
+class ClExportCsvTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("csvtester", password="pw12345")
+        self.client.force_login(self.user)
+        s = self.client.session
+        s["active_company"] = "konoz"
+        s.save()
+
+    def _rows(self, params):
+        resp = self.client.get("/cl/export/csv/", params)
+        self.assertEqual(resp.status_code, 200)
+        return list(csv.reader(io.StringIO(resp.content.decode("utf-8-sig"))))
+
+    def test_room_night_column_and_total_footer(self):
+        cl = make_cl(confirmation_number="RN/1", check_in=date(2026, 1, 1), check_out=date(2026, 1, 4))
+        make_room(cl=cl, room_type="Double", quantity=2)
+        make_room(cl=cl, room_type="Quad", quantity=1)
+        header, row, footer = self._rows({"q": "RN/1"})
+        self.assertEqual(header[:2], ["SN", "RSV NO"])
+        self.assertEqual(row[:2], ["1", "RN/1"])
+        self.assertEqual(header[4], "Status")
+        self.assertEqual(header[7:10], ["Total Room", "Night", "Room Night"])
+        self.assertEqual(row[7:10], ["3", "3", "9"])
+        self.assertEqual(header[6], "Check-out")
+        self.assertEqual(footer[6], "TOTAL")
+        self.assertEqual(footer[7:10], ["3", "3", "9"])
+
+    def test_total_footer_present_when_empty(self):
+        rows = self._rows({"q": "NO-SUCH-CL"})
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[1][6], "TOTAL")
+        self.assertEqual(rows[1][7:10], ["0", "0", "0"])

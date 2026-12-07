@@ -132,8 +132,8 @@
 <table>
   <thead>
     <tr>
-      <th class="idx">#</th>
-      <th>RSV</th>
+      <th class="idx">SN</th>
+      <th class="nowrap">RSV NO</th>
       <th>Guest</th>
       <th>Hotel</th>
       <th class="c">Status</th>
@@ -141,6 +141,7 @@
       <th class="c">Check-out</th>
       <th class="r">Nights</th>
       <th class="r">Rooms</th>
+      <th class="r">Roomnight</th>
       <th class="r">Total SAR</th>
       <th class="r">Paid SAR</th>
       <th class="r">Remaining SAR</th>
@@ -166,6 +167,7 @@
       <td class="c nowrap">{% if cl.check_out %}{{ cl.check_out|date:"d/m/Y" }}{% else %}—{% endif %}</td>
       <td class="r">{{ cl.num_nights }}</td>
       <td class="r">{{ cl.total_rooms }}</td>
+      <td class="r">{{ cl.room_nights }}</td>
       <td class="r mono">{% if cl.total_price %}{{ cl.total_price|floatformat:0|intcomma }}{% else %}—{% endif %}</td>
       <td class="r mono">{{ cl.paid_sar|floatformat:0|intcomma }}</td>
       <td class="r mono">
@@ -179,18 +181,18 @@
       </td>
     </tr>
     {% empty %}
-    <tr><td colspan="12" style="text-align:center;color:#999;padding:24px;">Tidak ada data</td></tr>
+    <tr><td colspan="13" style="text-align:center;color:#999;padding:24px;">Tidak ada data</td></tr>
     {% endfor %}
-    {% if letters %}
     <tr class="total-row">
-      <td colspan="7" class="label">Total</td>
+      <td colspan="6"></td>
+      <td class="label">Total</td>
       <td class="r">{{ total_nights }}</td>
       <td class="r">{{ total_rooms }}</td>
+      <td class="r">{{ total_room_nights }}</td>
       <td class="r mono">{{ total_sar|floatformat:0|intcomma }}</td>
       <td class="r mono">{{ total_paid|floatformat:0|intcomma }}</td>
       <td class="r mono">{{ total_remain|floatformat:0|intcomma }}</td>
     </tr>
-    {% endif %}
   </tbody>
 </table>
 

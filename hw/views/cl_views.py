@@ -666,8 +666,11 @@ def cl_list_pdf(request):
     # used to cost two queries per CL (N+1).
     from ..finance import queries as finance_queries
     paid_map = finance_queries.cl_paid_sar_map(letters)
+    for cl in letters:
+        cl.room_nights = cl.total_rooms * (cl.num_nights or 0)
     total_rooms  = sum(cl.total_rooms for cl in letters)
     total_nights = sum(cl.num_nights for cl in letters)
+    total_room_nights = sum(cl.room_nights for cl in letters)
     total_sar    = sum(cl.total_price or 0 for cl in letters)
     total_paid   = sum(paid_map.values())
     total_remain = sum(
@@ -682,6 +685,7 @@ def cl_list_pdf(request):
             "letters":       letters,
             "total_rooms":   total_rooms,
             "total_nights":  total_nights,
+            "total_room_nights": total_room_nights,
             "total_sar":     total_sar,
             "total_paid":    total_paid,
             "total_remain":  total_remain,
@@ -697,15 +701,25 @@ def cl_list_pdf_v2(request):
     qs = _filter_cl_qs(qs, request).with_parties().prefetch_related('rooms__room_type_ref')
     letters = list(qs)
     for cl in letters:
+        # One line per room type: "<qty> <type> <view> - <meal>". The view is
+        # left out when unset, or when the type's name already says it.
         counts = {}
         for r in cl.rooms.all():
-            key = (r.room_type, (r.meals or '').strip())
+            rt = r.room_type_ref
+            view = rt.get_view_display() if rt.view else ''
+            label = rt.name
+            if view and view.lower() not in label.lower():
+                label = f"{label} {view}"
+            key = (label, (r.meals or '').strip())
             counts[key] = counts.get(key, 0) + r.quantity
-        cl.room_types = ", ".join(
+        cl.room_types = [
             f"{n} {t}" + (f" - {m}" if m else "")
             for (t, m), n in counts.items()
-        )
+        ]
+        cl.room_nights = cl.total_rooms * (cl.num_nights or 0)
     total_rooms  = sum(cl.total_rooms for cl in letters)
+    total_nights = sum(cl.num_nights or 0 for cl in letters)
+    total_room_nights = sum(cl.room_nights for cl in letters)
     total_sar    = sum(cl.total_price or 0 for cl in letters)
     return _render_list_pdf(
         request, qs,
@@ -713,7 +727,9 @@ def cl_list_pdf_v2(request):
         filename="confirmation_letters_v2.pdf",
         extra_ctx={
             "letters":       letters,
+            "total_nights":  total_nights,
             "total_rooms":   total_rooms,
+            "total_room_nights": total_room_nights,
             "total_sar":     total_sar,
             "logo_rel_path": _logo_file_url(),
             "salesperson_label": _salesperson_filter_label(request),
@@ -724,14 +740,26 @@ def cl_list_pdf_v2(request):
 @require_perm('cl', 'export')
 def cl_export_csv(request):
     qs = ConfirmationLetter.objects.all()
-    qs = _filter_cl_qs(qs, request)
-    headers = ['No CL', 'Guest', 'Hotel', 'Check-in', 'Check-out', 'Total Room', 'Night', 'Total SAR', 'Status', 'Note']
-    rows = ([
-        cl.confirmation_number, cl.guest_name, cl.hotel_name,
-        cl.check_in or '', cl.check_out or '',
-        cl.total_rooms, cl.num_nights,
-        cl.total_price or 0, cl.reservation_status, cl.note or '',
-    ] for cl in qs)
+    qs = _filter_cl_qs(qs, request).prefetch_related('rooms')
+    headers = ['SN', 'RSV NO', 'Guest', 'Hotel', 'Status', 'Check-in', 'Check-out', 'Total Room', 'Night', 'Room Night', 'Total SAR', 'Note']
+    rows = []
+    total_rooms = total_nights = total_room_nights = total_sar = 0
+    for sn, cl in enumerate(qs, start=1):
+        nights = cl.num_nights or 0
+        room_nights = cl.total_rooms * nights
+        rows.append([
+            sn, cl.confirmation_number, cl.guest_name, cl.hotel_name, cl.reservation_status,
+            cl.check_in or '', cl.check_out or '',
+            cl.total_rooms, nights, room_nights,
+            cl.total_price or 0, cl.note or '',
+        ])
+        total_rooms += cl.total_rooms
+        total_nights += nights
+        total_room_nights += room_nights
+        total_sar += cl.total_price or 0
+    # The footer is always written, also for an empty export; its label sits
+    # in the Check-out column, next to the totals.
+    rows.append(['', '', '', '', '', '', 'TOTAL', total_rooms, total_nights, total_room_nights, total_sar, ''])
     return csv_export_response('confirmation_letters.csv', headers, rows)
 
 
